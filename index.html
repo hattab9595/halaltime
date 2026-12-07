@@ -1,201 +1,350 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Калькулятор рассрочки</title>
-
-<script src="https://cdn.tailwindcss.com"></script>
-<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.js"></script>
-
-<style>
-body{
-background:#0f172a;
-margin:0;
-font-family:system-ui;
-}
-.custom-shadow{
-box-shadow:0 20px 50px rgba(0,0,0,.5);
-}
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Калькулятор рассрочки</title>
+  <!-- Подключение Tailwind CSS и шрифта Inter -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Подключение React и Lucide Icons -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.js"></script>
+  <style>
+    body {
+      background-color: #090d16;
+      margin: 0;
+      font-family: 'Inter', system-ui, sans-serif;
+      color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .custom-shadow {
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+    /* Скрытие скроллбара для списка платежей на мобильных, но сохранение прокрутки */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
 </head>
-
 <body>
-<div id="root"></div>
+  <div id="root"></div>
 
-<script>
-const e = React.createElement;
-const {useState,useEffect} = React;
+  <script>
+    const e = React.createElement;
+    const { useState, useEffect, useRef } = React;
 
-/* ICON */
-function Icon({name,size=24,className=""}){
-useEffect(()=>{
-if(window.lucide) window.lucide.createIcons();
-});
+    /* Компонент иконки Lucide с безопасной отрисовкой через SVG */
+    function Icon({ name, size = 20, className = "" }) {
+      const spanRef = useRef(null);
 
-return e("i",{
-"data-lucide":name,
-style:{width:size,height:size},
-className
-});
-}
+      useEffect(() => {
+        if (window.lucide && spanRef.current) {
+          spanRef.current.innerHTML = `<i data-lucide="${name}" style="width:${size}px;height:${size}px" class="${className}"></i>`;
+          window.lucide.createIcons({ root: spanRef.current });
+        }
+      }, [name, size, className]);
 
-function App(){
+      return e("span", { ref: spanRef, className: "inline-flex items-center justify-center shrink-0" });
+    }
 
-const [amount,setAmount]=useState(0);
-const [dp,setDp]=useState(true);
-const [months,setMonths]=useState(3);
+    function App() {
+      const [amount, setAmount] = useState(50000); // Начальная сумма для наглядности
+      const [dp, setDp] = useState(true); // Наличие первоначального взноса
+      const [months, setMonths] = useState(3); // Срок рассрочки
+      const [toast, setToast] = useState(null); // Состояние уведомления
 
-function getRate(m,dp){
-if(dp){
-return {3:0.08,6:0.16,9:0.23,12:0.30}[m];
-}
-return {3:0.12,6:0.22,9:0.33,12:0.42}[m];
-}
+      // Лимиты в зависимости от наличия взноса (со взносом — без верхнего ограничения, без взноса — до 150 000 ₽)
+      const minAmount = 20000;
+      const maxAmount = dp ? Infinity : 150000;
 
-const rate=getRate(months,dp);
-const total=amount + amount*rate;
-const down=dp?total*0.2:0;
-const monthly=(total-down)/months;
+      // Таблица ставок наценки (12 мес со взносом теперь 25%)
+      function getRate(m, hasDp) {
+        if (hasDp) {
+          return { 3: 0.08, 6: 0.16, 9: 0.23, 12: 0.25 }[m];
+        }
+        return { 3: 0.12, 6: 0.22, 9: 0.33, 12: 0.42 }[m];
+      }
 
-const valid=amount>=20000 && amount<= (dp?500000:120000);
+      const rate = getRate(months, dp);
+      const markup = amount * rate;
+      const total = amount + markup;
+      const down = dp ? total * 0.2 : 0;
+      const monthly = (total - down) / months;
 
-/* SHARE */
-function shareCalc(){
+      const isTooLow = amount > 0 && amount < minAmount;
+      const isTooHigh = !dp && amount > maxAmount;
+      const valid = amount >= minAmount && amount <= maxAmount;
 
-let text =
-`📋 ГРАФИК ПЛАТЕЖЕЙ
+      // Нужен ли поручитель (без взноса — всегда, со взносом — от 80 000 ₽)
+      const needsGuarantor = !dp || amount >= 80000;
 
-Сумма: ${amount.toLocaleString("ru-RU")} ₽
-Срок: ${months} мес.
-Итого: ${Math.round(total).toLocaleString("ru-RU")} ₽
+      // Показ кастомного уведомления вместо alert()
+      function showToast(message) {
+        setToast(message);
+        setTimeout(() => {
+          setToast(null);
+        }, 3000);
+      }
 
-`;
+      // Функция форматирования и отправки/копирования графика
+      function shareCalc() {
+        if (!valid) return;
 
-if(dp){
-text += `Первый взнос: ${Math.round(down).toLocaleString("ru-RU")} ₽
+        let text = `📋 ГРАФИК ПЛАТЕЖЕЙ\n\n`;
+        text += `Сумма товара: ${amount.toLocaleString("ru-RU")} ₽\n`;
+        text += `Срок: ${months} мес. (${dp ? "со взносом 20%" : "без взноса"})\n`;
+        text += `Итого к оплате: ${Math.round(total).toLocaleString("ru-RU")} ₽\n\n`;
 
-`;
-}
+        if (dp) {
+          text += `💳 Первый взнос (20%): ${Math.round(down).toLocaleString("ru-RU")} ₽\n\n`;
+        }
 
-text += `ПЛАТЕЖИ:
-`;
+        text += `📅 ПЛАТЕЖИ:\n`;
+        for (let i = 1; i <= months; i++) {
+          text += `${i} месяц: ${Math.round(monthly).toLocaleString("ru-RU")} ₽\n`;
+        }
 
-for(let i=1;i<=months;i++){
-text += `${i} месяц: ${Math.round(monthly).toLocaleString("ru-RU")} ₽
-`;
-}
+        text += `\n📌 УСЛОВИЯ ОФОРМЛЕНИЯ:\n`;
+        text += `• Постоянная прописка на территории ЧР\n`;
+        if (needsGuarantor) {
+          text += `• Обязателен поручитель: родственник (отец, дядя, брат, муж, сын и т.д.) старше 25 лет\n`;
+        } else {
+          text += `• Поручитель не требуется (сумма до 80 000 ₽ со взносом)\n`;
+        }
 
-function copyFallback(){
-navigator.clipboard.writeText(text);
-alert("Скопировано в буфер");
-}
+        // Надежное копирование в буфер обмена (работает даже в iframe)
+        function copyToClipboard(str) {
+          const textArea = document.createElement("textarea");
+          textArea.value = str;
+          textArea.style.position = "fixed";
+          textArea.style.left = "-9999px";
+          textArea.style.top = "0";
+          document.body.appendChild(textArea);
+          textArea.focus();
+          textArea.select();
+          try {
+            document.execCommand("copy");
+            showToast("График платежей скопирован");
+          } catch (err) {
+            showToast("Не удалось скопировать текст");
+          }
+          document.body.removeChild(textArea);
+        }
 
-if(navigator.share){
-navigator.share({
-title:"График платежей",
-text
-}).catch(copyFallback);
-}else{
-copyFallback();
-}
-}
+        if (navigator.share) {
+          navigator.share({
+            title: "График платежей",
+            text: text
+          }).catch(() => copyToClipboard(text));
+        } else {
+          copyToClipboard(text);
+        }
+      }
 
-return e("div",{className:"min-h-screen bg-slate-900 text-white flex justify-center p-4"},
+      return e("div", { className: "min-h-screen bg-[#090d16] text-slate-100 flex flex-col items-center justify-center p-3 sm:p-6 relative" },
 
-e("div",{className:"w-full max-w-xl bg-slate-900 custom-shadow rounded-3xl overflow-hidden border border-slate-800"},
+        /* Всплывающее уведомление (Toast) */
+        toast && e("div", {
+          className: "fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-emerald-500 text-slate-950 font-semibold px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 transition-all animate-bounce"
+        },
+          e(Icon, { name: "check-circle-2", size: 18 }),
+          e("span", { className: "text-sm" }, toast)
+        ),
 
-/* HEADER */
-e("div",{className:"bg-indigo-600 p-6 flex gap-3 items-center"},
-e(Icon,{name:"calculator",size:24}),
-e("h1",{className:"text-xl font-bold uppercase"},"Рассрочка")
-),
+        /* Основная карточка калькулятора */
+        e("div", { className: "w-full max-w-md bg-slate-900/90 backdrop-blur-xl custom-shadow rounded-3xl overflow-hidden border border-slate-800/80" },
 
-e("div",{className:"p-5 space-y-6"},
+          /* Шапка */
+          e("div", { className: "bg-gradient-to-r from-indigo-600 to-violet-600 p-5 sm:p-6 flex justify-between items-center" },
+            e("div", { className: "flex items-center gap-3" },
+              e("div", { className: "p-2.5 bg-white/15 rounded-xl backdrop-blur-sm" },
+                e(Icon, { name: "calculator", size: 22, className: "text-white" })
+              ),
+              e("div", null,
+                e("h1", { className: "text-lg sm:text-xl font-extrabold tracking-tight text-white uppercase" }, "Рассрочка"),
+                e("p", { className: "text-xs text-indigo-100/80 font-medium" }, "Быстрый расчет для клиента")
+              )
+            ),
+            amount > 0 && e("button", {
+              onClick: () => setAmount(0),
+              title: "Очистить",
+              className: "p-2 hover:bg-white/15 rounded-xl text-indigo-100 transition-colors"
+            }, e(Icon, { name: "rotate-ccw", size: 18 }))
+          ),
 
-/* INPUT */
-e("input",{
-value:amount?amount.toLocaleString("ru-RU"):"",
-onChange:(e)=>setAmount(Number(e.target.value.replace(/\D/g,"")||0)),
-placeholder:"Сумма товара",
-className:"w-full p-4 bg-slate-800 rounded-2xl text-xl font-bold outline-none"
-}),
+          /* Тело калькулятора */
+          e("div", { className: "p-5 space-y-5" },
 
-/* TOGGLE */
-e("div",{className:"flex bg-slate-800 p-1 rounded-xl"},
-e("button",{
-onClick:()=>setDp(true),
-className:`flex-1 py-2 rounded-lg font-bold ${dp?"bg-indigo-600":"text-slate-500"}`
-},"Со взносом"),
+            /* Блок ввода суммы */
+            e("div", { className: "space-y-2" },
+              e("div", { className: "flex justify-between items-center text-xs font-medium text-slate-400 px-1" },
+                e("span", null, "Стоимость товара"),
+                e("span", null, dp ? "От 20 000 ₽ и выше" : "От 20 000 до 150 000 ₽")
+              ),
+              e("div", { className: "relative flex items-center" },
+                e("input", {
+                  type: "text",
+                  inputMode: "numeric",
+                  value: amount ? amount.toLocaleString("ru-RU") : "",
+                  onChange: (ev) => {
+                    const num = Number(ev.target.value.replace(/\D/g, "") || 0);
+                    if (num <= 99999999) setAmount(num);
+                  },
+                  placeholder: "Введите сумму...",
+                  className: `w-full pl-4 pr-12 py-4 bg-slate-800/80 border-2 rounded-2xl text-2xl font-extrabold text-white placeholder-slate-600 outline-none transition-colors ${
+                    isTooLow || isTooHigh
+                      ? "border-rose-500/70 focus:border-rose-500"
+                      : "border-slate-700/60 focus:border-indigo-500"
+                  }`
+                }),
+                e("span", { className: "absolute right-4 text-xl font-bold text-slate-500 pointer-events-none" }, "₽")
+              ),
 
-e("button",{
-onClick:()=>setDp(false),
-className:`flex-1 py-2 rounded-lg font-bold ${!dp?"bg-indigo-600":"text-slate-500"}`
-},"Без взноса")
-),
+              /* Сообщения об ошибках лимитов */
+              isTooLow && e("div", { className: "flex items-center gap-1.5 text-xs text-rose-400 font-medium px-1 pt-0.5" },
+                e(Icon, { name: "alert-circle", size: 14 }),
+                e("span", null, `Минимальная сумма рассрочки — ${minAmount.toLocaleString("ru-RU")} ₽`)
+              ),
+              isTooHigh && e("div", { className: "flex items-center gap-1.5 text-xs text-rose-400 font-medium px-1 pt-0.5" },
+                e(Icon, { name: "alert-circle", size: 14 }),
+                e("span", null, `Без взноса максимум — ${maxAmount.toLocaleString("ru-RU")} ₽ (свыше 150 000 ₽ нужен взнос 20%)`)
+              )
+            ),
 
-/* MONTHS */
-e("div",{className:"grid grid-cols-4 gap-2"},
-[3,6,9,12].map(m=>
-e("button",{
-key:m,
-onClick:()=>setMonths(m),
-className:`py-3 rounded-xl border-2 ${
-months===m
-?"border-indigo-600 bg-indigo-600/10 text-indigo-400"
-:"border-slate-800 text-slate-500"
-}`
-},
-e("div",{className:"text-sm font-bold"},m+"м"),
-e("div",{className:"text-[10px] opacity-60"},"+"+Math.round(getRate(m,dp)*100)+"%")
-)
-)
-),
+            /* Переключатель первоначального взноса */
+            e("div", { className: "grid grid-cols-2 bg-slate-800/80 p-1.5 rounded-2xl border border-slate-700/50" },
+              e("button", {
+                onClick: () => setDp(true),
+                className: `py-2.5 px-3 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                  dp ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-slate-200"
+                }`
+              },
+                e(Icon, { name: "wallet", size: 16 }),
+                e("span", null, "Со взносом 20%")
+              ),
+              e("button", {
+                onClick: () => setDp(false),
+                className: `py-2.5 px-3 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                  !dp ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-slate-200"
+                }`
+              },
+                e(Icon, { name: "sparkles", size: 16 }),
+                e("span", null, "Без взноса")
+              )
+            ),
 
-/* RESULT */
-valid && e("div",{className:"bg-slate-800/30 rounded-2xl p-4 border border-slate-800 space-y-2"},
+            /* Выбор срока (месяцы) */
+            e("div", { className: "space-y-2" },
+              e("div", { className: "text-xs font-medium text-slate-400 px-1" }, "Срок рассрочки"),
+              e("div", { className: "grid grid-cols-4 gap-2" },
+                [3, 6, 9, 12].map((m) => {
+                  const active = months === m;
+                  return e("button", {
+                    key: m,
+                    onClick: () => setMonths(m),
+                    className: `py-3 px-2 rounded-2xl border-2 transition-all flex flex-col items-center justify-center ${
+                      active
+                        ? "border-indigo-500 bg-indigo-500/15 text-white shadow-sm"
+                        : "border-slate-800 bg-slate-800/40 text-slate-400 hover:border-slate-700"
+                    }`
+                  },
+                    e("span", { className: "text-base font-extrabold" }, `${m} мес`),
+                    e("span", { className: `text-[11px] font-semibold mt-0.5 ${active ? "text-indigo-300" : "text-slate-500"}` },
+                      `+${Math.round(getRate(m, dp) * 100)}%`
+                    )
+                  );
+                })
+              )
+            ),
 
-e("div",{className:"flex justify-between text-sm text-slate-400"},
-e("span",null,"Наценка"),
-e("span",null,Math.round(amount*rate).toLocaleString("ru-RU")+" ₽")
-),
+            /* Блок результатов расчета */
+            valid ? e("div", { className: "bg-slate-800/40 rounded-2xl p-4 border border-slate-800 space-y-3" },
 
-e("div",{className:"flex justify-between font-bold"},
-e("span",null,"Итого"),
-e("span",null,Math.round(total).toLocaleString("ru-RU")+" ₽")
-),
+              /* Сводка: наценка и итого */
+              e("div", { className: "space-y-1.5 pb-3 border-b border-slate-800/80" },
+                e("div", { className: "flex justify-between items-center text-sm text-slate-400" },
+                  e("span", null, "Наценка рассрочки"),
+                  e("span", { className: "font-medium text-slate-300" }, `+${Math.round(markup).toLocaleString("ru-RU")} ₽`)
+                ),
+                e("div", { className: "flex justify-between items-center pt-1" },
+                  e("span", { className: "text-sm font-semibold text-slate-200" }, "Итоговая стоимость"),
+                  e("span", { className: "text-lg font-extrabold text-white" }, `${Math.round(total).toLocaleString("ru-RU")} ₽`)
+                )
+              ),
 
-dp && e("div",{className:"flex justify-between bg-indigo-600/20 p-3 rounded-xl"},
-e("span",null,"Взнос 20%"),
-e("span",null,Math.round(down).toLocaleString("ru-RU")+" ₽")
-),
+              /* Первоначальный взнос */
+              dp && e("div", { className: "flex justify-between items-center bg-indigo-500/15 border border-indigo-500/30 p-3.5 rounded-xl" },
+                e("div", { className: "flex items-center gap-2 text-indigo-300 font-semibold text-sm" },
+                  e(Icon, { name: "credit-card", size: 16 }),
+                  e("span", null, "Первый взнос (20%)")
+                ),
+                e("span", { className: "font-extrabold text-indigo-200 text-base" }, `${Math.round(down).toLocaleString("ru-RU")} ₽`)
+              ),
 
-e("div",{className:"space-y-2"},
-Array.from({length:months}).map((_,i)=>
-e("div",{key:i,className:"flex justify-between bg-slate-800/50 p-3 rounded-xl text-sm"},
-e("span",null,(i+1)+" платеж"),
-e("span",null,Math.round(monthly).toLocaleString("ru-RU")+" ₽")
-)
-)
-)
-),
+              /* График ежемесячных платежей */
+              e("div", { className: "space-y-1.5" },
+                e("div", { className: "text-xs font-medium text-slate-400 px-1 pb-1" },
+                  `Ежемесячные платежи (${months} × ${Math.round(monthly).toLocaleString("ru-RU")} ₽)`
+                ),
+                e("div", { className: "max-h-48 overflow-y-auto space-y-1.5 pr-1" },
+                  Array.from({ length: months }).map((_, i) =>
+                    e("div", {
+                      key: i,
+                      className: "flex justify-between items-center bg-slate-800/70 px-3.5 py-2.5 rounded-xl text-sm border border-slate-700/30"
+                    },
+                      e("span", { className: "text-slate-400 font-medium" }, `${i + 1}-й месяц`),
+                      e("span", { className: "font-bold text-slate-100" }, `${Math.round(monthly).toLocaleString("ru-RU")} ₽`)
+                    )
+                  )
+                )
+              ),
 
-/* BUTTON */
-valid && e("button",{
-onClick:shareCalc,
-className:"w-full bg-indigo-600 hover:bg-indigo-500 py-4 rounded-2xl font-bold uppercase"
-},
-"Отправить клиенту")
+              /* Блок условий оформления (поручитель и прописка) */
+              e("div", { className: "pt-2 border-t border-slate-800/80 space-y-2 text-xs" },
+                e("div", { className: "flex items-start gap-2 text-slate-300 bg-slate-800/50 p-2.5 rounded-xl" },
+                  e(Icon, { name: "map-pin", size: 15, className: "text-emerald-400 mt-0.5" }),
+                  e("span", null, "Постоянная прописка на территории ЧР")
+                ),
+                needsGuarantor ? e("div", { className: "flex items-start gap-2 text-amber-200/90 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-xl" },
+                  e(Icon, { name: "user-check", size: 15, className: "text-amber-400 mt-0.5" }),
+                  e("div", null,
+                    e("span", { className: "font-semibold block text-amber-300" },
+                      dp ? "Обязателен поручитель (сумма от 80 000 ₽)" : "Обязателен поручитель (без взноса)"
+                    ),
+                    e("span", { className: "text-amber-200/80" }, "Родственник (отец, дядя, брат, муж, сын и т.д.) старше 25 лет")
+                  )
+                ) : e("div", { className: "flex items-start gap-2 text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/20 p-2.5 rounded-xl" },
+                  e(Icon, { name: "check-circle", size: 15, className: "text-emerald-400 mt-0.5" }),
+                  e("span", null, "Поручитель не требуется (сумма до 80 000 ₽ со взносом)")
+                )
+              )
+            ) : (
+              /* Заглушка, когда сумма не введена */
+              amount === 0 && e("div", { className: "text-center py-6 px-4 bg-slate-800/20 rounded-2xl border border-dashed border-slate-800 text-slate-500 text-sm" },
+                "Введите сумму товара от 20 000 ₽, чтобы увидеть график платежей"
+              )
+            ),
 
-)
-)
-);
-}
+            /* Кнопка отправки клиенту */
+            valid && e("button", {
+              onClick: shareCalc,
+              className: "w-full bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white py-4 rounded-2xl font-bold text-sm uppercase tracking-wider shadow-lg shadow-indigo-600/25 transition-all flex items-center justify-center gap-2.5"
+            },
+              e(Icon, { name: "share-2", size: 18 }),
+              e("span", null, "Отправить расчет клиенту")
+            )
+          )
+        )
+      );
+    }
 
-ReactDOM.createRoot(document.getElementById("root")).render(e(App));
-</script>
-
+    ReactDOM.createRoot(document.getElementById("root")).render(e(App));
+  </script>
 </body>
 </html>
